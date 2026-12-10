@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CRAFT WORLD 2.0 - 전투 생존</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101d19;color:#fff;font-family:system-ui,"Malgun Gothic",sans-serif}
+main{max-width:1050px;margin:auto;padding:15px}.panel{border-radius:15px;background:#20392c;padding:16px;box-shadow:0 10px 35px #0006}
+h1{font-size:clamp(21px,4vw,35px);margin:0 0 7px}#stats{margin:10px 0;font-weight:700}
+canvas{display:block;width:100%;aspect-ratio:900/460;background:#a7ddff;border:3px solid #406d58;border-radius:10px;touch-action:none}
+.bar{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}button{font-size:15px;background:#355b45;color:white;border:1px solid #84a58e;border-radius:9px;padding:12px 15px;cursor:pointer;touch-action:none}
+button.active{background:#d08b22;border-color:#fff1a0}button:active{transform:scale(.96)}#attack{background:#aa423c}#special{background:#794bb3}
+footer{font-size:13px;color:#bdd7c8;margin-top:10px}.hint{font-size:14px;color:#f6d68b}
+</style>
+</head>
+<body><main><section class="panel">
+<h1>⚔️ CRAFT WORLD 2.0</h1><div>블록을 만들고, 몬스터를 물리치고, 보스를 처치하세요!</div>
+<div id="stats"></div><canvas id="game" width="900" height="460" aria-label="블록 전투 게임"></canvas>
+<div class="bar" id="weapons"></div>
+<div class="bar">
+<button data-control="left">◀ 왼쪽</button><button data-control="right">오른쪽 ▶</button>
+<button data-control="jump">⬆ 점프</button><button id="attack">⚔ 공격</button><button id="special">💥 필살기</button>
+<button id="restart">↻ 다시 시작</button>
+</div><div id="message" class="hint">A/D 또는 ←/→ 이동 · W/스페이스 점프 · J 공격 · K 필살기</div>
+<footer>⛏ 채굴 또는 🧱 설치 선택 후 화면의 가까운 블록을 클릭하세요. 모바일 터치 조작도 지원합니다.</footer>
+</section></main>
+<script>
+(()=>{'use strict';
+const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d'),S=32,MAP=220,groundY=11,GRAVITY=.55;
+const weaponNames=['🗡️ 다이아 검','🏹 활','🔥 불꽃 마법','🔨 전투 망치','⛏️ 채굴','🧱 건축'];
+let tiles,player,enemies,projectiles,particles,keys,selection,camera,frame,wave,kills,energy,blocks,over;
+const rand=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function reset(){tiles=new Map();player={x:120,y:180,vy:0,hp:100,dir:1,cd:0,slash:0,invuln:0};enemies=[];projectiles=[];particles=[];keys={};selection=0;camera=0;frame=0;wave=0;kills=0;energy=100;blocks=12;over=false;for(let x=0;x<MAP;x++){let h=groundY+Math.round(Math.sin(x*.17)*1.2+Math.sin(x*.047)*1.7);for(let y=h;y<23;y++)tiles.set(x+','+y,y===h?'grass':y<h+3?'dirt':'stone');if(x>15&&x%13===6){for(let y=h-3;y<h;y++)tiles.set(x+','+y,'wood');for(let a=-2;a<=2;a++)for(let b=h-5;b<=h-4;b++)tiles.set((x+a)+','+b,'leaf')}}spawnWave();makeToolbar();message('몬스터를 처치하고 블록으로 방어벽을 만드세요!')}
+function message(t){document.querySelector('#message').textContent=t}
+function spawnWave(){wave++;for(let i=0;i<Math.min(6+wave,18);i++){let boss=wave%5===0&&i===0;let max=boss?180+wave*18:28+wave*6;enemies.push({x:player.x+rand(380,680)+i*110,y:80,vy:0,hp:max,max,boss,flash:0,cd:rand(0,35)})}message(wave%5===0?'👑 보스 웨이브 시작!':'⚔️ WAVE '+wave+' 시작!')}
+function solid(tx,ty){return tx<0||tx>=MAP||ty>=23||tiles.has(tx+','+ty)}
+function collision(x,y,w=24,h=40){return [[x+2,y+2],[x+w-2,y+2],[x+2,y+h-2],[x+w-2,y+h-2]].some(([px,py])=>solid(Math.floor(px/S),Math.floor(py/S)))}
+function moveBody(o,dx){const sign=Math.sign(dx);for(let i=0;i<Math.ceil(Math.abs(dx));i++){const step=sign*Math.min(1,Math.abs(dx)-i);if(!collision(o.x+step,o.y,o.boss?36:24,o.boss?60:40))o.x+=step;else break}o.vy=clamp(o.vy+GRAVITY,-20,10);const sy=Math.sign(o.vy);let grounded=false;for(let i=0;i<Math.ceil(Math.abs(o.vy));i++){let step=sy*Math.min(1,Math.abs(o.vy)-i);if(!collision(o.x,o.y+step,o.boss?36:24,o.boss?60:40))o.y+=step;else{if(sy>0)grounded=true;o.vy=0;break}}o.grounded=grounded}
+function burst(x,y,color,n=14){for(let i=0;i<n;i++)particles.push({x,y,vx:rand(-5,5),vy:rand(-6,3),life:rand(12,32),color})}
+function hurt(e,d){if(e.hp<=0)return;e.hp-=d;e.flash=9;e.x+=Math.sign(e.x-player.x||1)*14;burst(e.x+12,e.y+20,'#ffc34b',12);if(e.hp<=0){kills++;energy=clamp(energy+18,0,100);burst(e.x+12,e.y,'#65fff3',26)}}
+function attack(){if(over||player.cd||selection>3)return;player.cd=selection===3?28:selection===1?21:17;player.slash=12;if(selection===1||selection===2){projectiles.push({x:player.x+12+player.dir*20,y:player.y+18,vx:player.dir*(selection===1?13:8),kind:selection,life:100});return}let range=selection===3?135:94;for(const e of enemies)if(Math.abs(e.x-player.x)<range&&Math.abs(e.y-player.y)<80&&(e.x-player.x)*player.dir>=-18)hurt(e,selection===3?48:30);burst(player.x+12+player.dir*45,player.y+17,selection===3?'#ffd35c':'#91ffff')}
+function special(){if(over||energy<100)return;energy=0;player.slash=24;for(const e of enemies)if(Math.abs(e.x-player.x)<270&&Math.abs(e.y-player.y)<180)hurt(e,115);burst(player.x+12,player.y+20,'#ffff7a',110);message('💥 초강력 필살기!')}
+function makeToolbar(){const target=document.querySelector('#weapons');target.replaceChildren();weaponNames.forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.className=i===selection?'active':'';b.addEventListener('click',()=>{selection=i;makeToolbar()});target.append(b)})}
+function drawBlock(tx,ty,t){let x=tx*S-camera,y=ty*S;if(x<-S||x>canvas.width)return;const color={grass:'#568e31',dirt:'#8d603a',stone:'#747f87',wood:'#9c682e',leaf:'#408248',built:'#c79d65'}[t];ctx.fillStyle=color;ctx.fillRect(x,y,S,S);ctx.fillStyle='#ffffff20';ctx.fillRect(x+2,y+2,S-4,5);ctx.strokeStyle='#0002';ctx.strokeRect(x,y,S,S);if(t==='grass'){ctx.fillStyle='#84c54b';ctx.fillRect(x,y,S,8)}}
+function person(o,enemy=false){let x=o.x-camera,y=o.y,scale=o.boss?1.4:1;ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);ctx.fillStyle=o.flash?'#fff':enemy?'#78a54a':'#d7a173';ctx.fillRect(2,0,20,16);ctx.fillStyle='#152728';ctx.fillRect(6,5,4,4);ctx.fillRect(16,5,4,4);ctx.fillStyle=enemy?'#435d48':'#21aec0';ctx.fillRect(0,16,24,15);ctx.fillStyle='#334876';ctx.fillRect(2,31,9,9);ctx.fillRect(14,31,9,9);ctx.restore()}
+function draw(){frame++;if(!over){let dx=(keys.right?3.4:0)-(keys.left?3.4:0);if(dx)player.dir=Math.sign(dx);if(keys.jump&&player.grounded)player.vy=-11;moveBody(player,dx);if(player.cd)player.cd--;if(player.slash)player.slash--;if(player.invuln)player.invuln--;energy=clamp(energy+.045,0,100);for(const e of enemies){let dx=player.x-e.x;e.cd--;if(Math.abs(dx)<620){let before=e.x;moveBody(e,Math.sign(dx)*(e.boss?.8:1.1+wave*.05));if(Math.abs(e.x-before)<.2&&e.grounded)e.vy=-9}else moveBody(e,0);if(Math.abs(dx)<29&&Math.abs(e.y-player.y)<40&&e.cd<=0&&player.invuln===0){player.hp-=e.boss?17:7;player.invuln=28;e.cd=42;burst(player.x,player.y,'#ff4444')}}for(const b of projectiles){b.x+=b.vx;b.life--;for(const e of enemies)if(b.life>0&&Math.abs(b.x-(e.x+12))<25&&Math.abs(b.y-(e.y+19))<38){hurt(e,b.kind===2?43:34);burst(b.x,b.y,b.kind===2?'#ff683b':'#ffffff',15);b.life=0}}projectiles=projectiles.filter(b=>b.life>0);enemies=enemies.filter(e=>e.hp>0);if(!enemies.length){player.hp=clamp(player.hp+22,0,100);spawnWave()}if(player.hp<=0)over=true}
+camera=clamp(player.x-260,0,MAP*S-canvas.width);ctx.fillStyle='#88cbef';ctx.fillRect(0,0,900,460);ctx.fillStyle='#fff4a7';ctx.beginPath();ctx.arc(770,64,31,0,Math.PI*2);ctx.fill();
+for(let i=0;i<9;i++){let x=((i*170-camera*.22)%1100+1100)%1100;ctx.fillStyle='#6ca2a0';ctx.beginPath();ctx.moveTo(x-100,460);ctx.lineTo(x,175+(i%3)*25);ctx.lineTo(x+110,460);ctx.fill()}
+let start=Math.max(0,Math.floor(camera/S)-1),end=Math.min(MAP,Math.ceil((camera+900)/S)+1);for(let x=start;x<end;x++)for(let y=0;y<23;y++){let t=tiles.get(x+','+y);if(t)drawBlock(x,y,t)}
+for(const e of enemies){person(e,true);ctx.fillStyle='#45252b';ctx.fillRect(e.x-camera,e.y-10,34,5);ctx.fillStyle='#ff5555';ctx.fillRect(e.x-camera,e.y-10,34*Math.max(0,e.hp/e.max),5);if(e.boss){ctx.fillStyle='#ffe16c';ctx.font='bold 13px sans-serif';ctx.fillText('👑 BOSS',e.x-camera-8,e.y-20)}}
+if(!player.invuln||frame%6<3)person(player);ctx.save();ctx.translate(player.x-camera+12,player.y+20);ctx.scale(player.dir,1);ctx.rotate(player.slash?-.9+player.slash*.17:-.6);ctx.fillStyle=selection===2?'#ff6d30':'#b2faff';ctx.fillRect(12,-4,30,8);ctx.fillStyle='#fbd16f';ctx.fillRect(10,-9,5,18);ctx.restore();
+if(player.slash&&selection<4){ctx.strokeStyle=selection===3?'#ffd054':'#c6ffff';ctx.lineWidth=7;ctx.beginPath();ctx.arc(player.x-camera+12,player.y+20,52,player.dir>0?-1.2:1.9,player.dir>0?1.3:4.5);ctx.stroke()}
+for(const b of projectiles){ctx.fillStyle=b.kind===2?'#ff6133':'#fff';ctx.fillRect(b.x-camera,b.y,b.kind===2?16:25,b.kind===2?14:4)}
+for(const a of particles){a.x+=a.vx;a.y+=a.vy;a.vy+=.16;a.life--;ctx.globalAlpha=clamp(a.life/20,0,1);ctx.fillStyle=a.color;ctx.fillRect(a.x-camera,a.y,5,5)}ctx.globalAlpha=1;particles=particles.filter(a=>a.life>0);
+document.querySelector('#stats').textContent='❤️ 체력 '+Math.max(0,player.hp)+'/100  |  ⚡ 필살기 '+Math.floor(energy)+'%  |  🏆 처치 '+kills+'  |  🌊 WAVE '+wave+'  |  🧱 블록 '+blocks;
+if(over){ctx.fillStyle='#000b';ctx.fillRect(0,0,900,460);ctx.textAlign='center';ctx.fillStyle='white';ctx.font='bold 60px system-ui';ctx.fillText('GAME OVER',450,205);ctx.font='24px system-ui';ctx.fillText('처치 '+kills+'마리 · 다시 시작을 눌러주세요',450,257);ctx.textAlign='left'}requestAnimationFrame(draw)}
+function canvasClick(ev){if(over)return;const r=canvas.getBoundingClientRect(),x=(ev.clientX-r.left)*canvas.width/r.width+camera,y=(ev.clientY-r.top)*canvas.height/r.height,tx=Math.floor(x/S),ty=Math.floor(y/S),key=tx+','+ty;if(Math.abs(x-player.x)>230||Math.abs(y-player.y)>200){message('더 가까이 이동해 주세요.');return}if(selection===4){if(tiles.has(key)){tiles.delete(key);blocks++;burst(x,y,'#d6bd83');message('⛏️ 블록 채굴 성공!')}}else if(selection===5){if(blocks>0&&!tiles.has(key)&&tx>=0&&tx<MAP&&ty>=0&&ty<22&&!((player.x<tx*S+S)&&(player.x+24>tx*S)&&(player.y<ty*S+S)&&(player.y+40>ty*S))){tiles.set(key,'built');blocks--;message('🧱 블록 설치!')}}else{player.dir=x>player.x?1:-1;attack()}}
+canvas.addEventListener('pointerdown',canvasClick);
+document.querySelectorAll('[data-control]').forEach(b=>{let k=b.dataset.control;b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);keys[k]=true});for(const type of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(type,()=>{keys[k]=false})});
+document.querySelector('#attack').addEventListener('click',attack);document.querySelector('#special').addEventListener('click',special);document.querySelector('#restart').addEventListener('click',reset);
+const keyMap={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'jump',a:'left',d:'right',w:'jump',' ':'jump'};
+window.addEventListener('keydown',e=>{const k=keyMap[e.key];if(k){keys[k]=true;e.preventDefault()}if(e.repeat)return;if(e.key.toLowerCase()==='j')attack();if(e.key.toLowerCase()==='k')special()});
+window.addEventListener('keyup',e=>{const k=keyMap[e.key];if(k)keys[k]=false});
+window.addEventListener('blur',()=>{keys={}});reset();requestAnimationFrame(draw);
+})();
+</script></body></html>
